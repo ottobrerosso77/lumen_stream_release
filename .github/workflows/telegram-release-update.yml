@@ -12,37 +12,64 @@ jobs:
   update-telegram:
     runs-on: ubuntu-latest
     steps:
-      - name: Recupera dati ultima release
+      - name: Recupera ultime release Android e Desktop
         id: latest_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RELEASE_JSON=$(gh api repos/${{ github.repository }}/releases/latest || true)
-          TAG=$(echo "$RELEASE_JSON" | jq -r '.tag_name // empty')
-          NAME=$(echo "$RELEASE_JSON" | jq -r '.name // empty')
-          URL=$(echo "$RELEASE_JSON" | jq -r '.html_url // empty')
-          DATE=$(echo "$RELEASE_JSON" | jq -r '.published_at // empty' | cut -d'T' -f1)
+          RELEASES_JSON=$(gh api "repos/${{ github.repository }}/releases?per_page=20" || echo '[]')
 
-          if [ -z "$URL" ]; then
-            URL="https://github.com/${{ github.repository }}/releases/latest"
-          fi
+          # La lista e' gia' ordinata per data di pubblicazione: il primo
+          # elemento di ogni filtro e' l'ultima release di quella famiglia.
+          # Android = tag "vX.Y.Z", Desktop = tag "desktop-vX.Y.Z".
+          ANDROID_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | startswith("desktop-") | not)][0] // empty')
+          DESKTOP_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | startswith("desktop-"))][0] // empty')
 
-          echo "tag=${TAG:-N/D}" >> "$GITHUB_OUTPUT"
-          echo "name=${NAME:-N/D}" >> "$GITHUB_OUTPUT"
-          echo "url=${URL}" >> "$GITHUB_OUTPUT"
-          echo "date=${DATE:-N/D}" >> "$GITHUB_OUTPUT"
+          for SIDE in android desktop; do
+            if [ "$SIDE" = "android" ]; then REL="$ANDROID_JSON"; else REL="$DESKTOP_JSON"; fi
+            TAG=$(echo  "$REL" | jq -r '.tag_name // empty')
+            NAME=$(echo "$REL" | jq -r '.name // empty')
+            URL=$(echo  "$REL" | jq -r '.html_url // empty')
+            DATE=$(echo "$REL" | jq -r '.published_at // empty' | cut -d'T' -f1)
+            echo "${SIDE}_tag=${TAG:-—}"  >> "$GITHUB_OUTPUT"
+            echo "${SIDE}_name=${NAME:-—}" >> "$GITHUB_OUTPUT"
+            echo "${SIDE}_date=${DATE:-—}" >> "$GITHUB_OUTPUT"
+            echo "${SIDE}_url=${URL}"      >> "$GITHUB_OUTPUT"
+          done
 
       - name: Aggiorna messaggio su Telegram
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ secrets.TELEGRAM_MESSAGE_ID }}
-          REL_TAG: ${{ steps.latest_release.outputs.tag }}
-          REL_NAME: ${{ steps.latest_release.outputs.name }}
-          REL_DATE: ${{ steps.latest_release.outputs.date }}
-          REL_URL: ${{ steps.latest_release.outputs.url }}
+          A_TAG: ${{ steps.latest_release.outputs.android_tag }}
+          A_NAME: ${{ steps.latest_release.outputs.android_name }}
+          A_DATE: ${{ steps.latest_release.outputs.android_date }}
+          A_URL: ${{ steps.latest_release.outputs.android_url }}
+          D_TAG: ${{ steps.latest_release.outputs.desktop_tag }}
+          D_NAME: ${{ steps.latest_release.outputs.desktop_name }}
+          D_DATE: ${{ steps.latest_release.outputs.desktop_date }}
+          D_URL: ${{ steps.latest_release.outputs.desktop_url }}
         run: |
-          TEXT=$(printf '📦 <b>Ultima Release Disponibile</b>\n\n🔖 <b>Versione:</b> %s\n📝 <b>Titolo:</b> %s\n📅 <b>Data:</b> %s\n🔗 %s' "$REL_TAG" "$REL_NAME" "$REL_DATE" "$REL_URL")
+          ANDROID_BLOCK=""
+          if [ -n "$A_URL" ]; then
+            ANDROID_BLOCK=$(printf '🤖 <b>Android</b>\n🔖 <b>Versione:</b> %s\n📝 <b>Titolo:</b> %s\n📅 <b>Data:</b> %s\n🔗 %s' "$A_TAG" "$A_NAME" "$A_DATE" "$A_URL")
+          fi
+
+          DESKTOP_BLOCK=""
+          if [ -n "$D_URL" ]; then
+            DESKTOP_BLOCK=$(printf '💻 <b>Desktop</b>\n🔖 <b>Versione:</b> %s\n📝 <b>Titolo:</b> %s\n📅 <b>Data:</b> %s\n🔗 %s' "$D_TAG" "$D_NAME" "$D_DATE" "$D_URL")
+          fi
+
+          if [ -n "$ANDROID_BLOCK" ] && [ -n "$DESKTOP_BLOCK" ]; then
+            TEXT=$(printf '📦 <b>Ultime Release Disponibili</b>\n\n%s\n\n%s' "$ANDROID_BLOCK" "$DESKTOP_BLOCK")
+          elif [ -n "$ANDROID_BLOCK" ]; then
+            TEXT=$(printf '📦 <b>Ultima Release Disponibile</b>\n\n%s' "$ANDROID_BLOCK")
+          elif [ -n "$DESKTOP_BLOCK" ]; then
+            TEXT=$(printf '📦 <b>Ultima Release Disponibile</b>\n\n%s' "$DESKTOP_BLOCK")
+          else
+            TEXT='📦 <b>Nessuna release disponibile</b>'
+          fi
 
           RESPONSE=$(curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/editMessageText" \
             -d "chat_id=${CHAT_ID}" \
