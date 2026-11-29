@@ -12,7 +12,7 @@ jobs:
   update-telegram:
     runs-on: ubuntu-latest
     steps:
-      - name: Recupera ultime release Android e Desktop
+      - name: Recupera ultime release Android, Desktop e Wear
         id: latest_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -21,12 +21,15 @@ jobs:
 
           # La lista e' gia' ordinata per data di pubblicazione: il primo
           # elemento di ogni filtro e' l'ultima release di quella famiglia.
-          # Android = tag "vX.Y.Z", Desktop = tag "desktop-vX.Y.Z".
-          ANDROID_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | startswith("desktop-") | not)][0] // empty')
+          # Android = tag "vX.Y.Z", Desktop = "desktop-vX.Y.Z", Wear = "wear-vX.Y.Z".
+          ANDROID_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | (startswith("desktop-") or startswith("wear-")) | not)][0] // empty')
           DESKTOP_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | startswith("desktop-"))][0] // empty')
+          WEAR_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | startswith("wear-"))][0] // empty')
 
-          for SIDE in android desktop; do
-            if [ "$SIDE" = "android" ]; then REL="$ANDROID_JSON"; else REL="$DESKTOP_JSON"; fi
+          for SIDE in android desktop wear; do
+            if [ "$SIDE" = "android" ]; then REL="$ANDROID_JSON"
+            elif [ "$SIDE" = "desktop" ]; then REL="$DESKTOP_JSON"
+            else REL="$WEAR_JSON"; fi
             TAG=$(echo  "$REL" | jq -r '.tag_name // empty')
             NAME=$(echo "$REL" | jq -r '.name // empty')
             URL=$(echo  "$REL" | jq -r '.html_url // empty')
@@ -50,6 +53,10 @@ jobs:
           D_NAME: ${{ steps.latest_release.outputs.desktop_name }}
           D_DATE: ${{ steps.latest_release.outputs.desktop_date }}
           D_URL: ${{ steps.latest_release.outputs.desktop_url }}
+          W_TAG: ${{ steps.latest_release.outputs.wear_tag }}
+          W_NAME: ${{ steps.latest_release.outputs.wear_name }}
+          W_DATE: ${{ steps.latest_release.outputs.wear_date }}
+          W_URL: ${{ steps.latest_release.outputs.wear_url }}
         run: |
           ANDROID_BLOCK=""
           if [ -n "$A_URL" ]; then
@@ -61,14 +68,27 @@ jobs:
             DESKTOP_BLOCK=$(printf '💻 <b>Desktop</b>\n🔖 <b>Versione:</b> %s\n📝 <b>Titolo:</b> %s\n📅 <b>Data:</b> %s\n🔗 %s' "$D_TAG" "$D_NAME" "$D_DATE" "$D_URL")
           fi
 
-          if [ -n "$ANDROID_BLOCK" ] && [ -n "$DESKTOP_BLOCK" ]; then
-            TEXT=$(printf '📦 <b>Ultime Release Disponibili</b>\n\n%s\n\n%s' "$ANDROID_BLOCK" "$DESKTOP_BLOCK")
-          elif [ -n "$ANDROID_BLOCK" ]; then
-            TEXT=$(printf '📦 <b>Ultima Release Disponibile</b>\n\n%s' "$ANDROID_BLOCK")
-          elif [ -n "$DESKTOP_BLOCK" ]; then
-            TEXT=$(printf '📦 <b>Ultima Release Disponibile</b>\n\n%s' "$DESKTOP_BLOCK")
-          else
+          WEAR_BLOCK=""
+          if [ -n "$W_URL" ]; then
+            WEAR_BLOCK=$(printf '⌚ <b>Wear OS</b>\n🔖 <b>Versione:</b> %s\n📝 <b>Titolo:</b> %s\n📅 <b>Data:</b> %s\n🔗 %s' "$W_TAG" "$W_NAME" "$W_DATE" "$W_URL")
+          fi
+
+          BLOCKS=()
+          [ -n "$ANDROID_BLOCK" ] && BLOCKS+=("$ANDROID_BLOCK")
+          [ -n "$DESKTOP_BLOCK" ] && BLOCKS+=("$DESKTOP_BLOCK")
+          [ -n "$WEAR_BLOCK" ] && BLOCKS+=("$WEAR_BLOCK")
+
+          if [ ${#BLOCKS[@]} -eq 0 ]; then
             TEXT='📦 <b>Nessuna release disponibile</b>'
+          else
+            if [ ${#BLOCKS[@]} -gt 1 ]; then
+              TEXT=$'📦 <b>Ultime Release Disponibili</b>'
+            else
+              TEXT=$'📦 <b>Ultima Release Disponibile</b>'
+            fi
+            for B in "${BLOCKS[@]}"; do
+              TEXT+=$'\n\n'"$B"
+            done
           fi
 
           RESPONSE=$(curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/editMessageText" \
