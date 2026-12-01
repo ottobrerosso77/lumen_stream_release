@@ -18,9 +18,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RELEASES_JSON=$(gh api "repos/${{ github.repository }}/releases?per_page=20" || echo '[]')
+          RELEASES_JSON=$(echo "$RELEASES_JSON" | jq -c 'sort_by(.published_at // "") | reverse')
 
-          # La lista e' gia' ordinata per data di pubblicazione: il primo
-          # elemento di ogni filtro e' l'ultima release di quella famiglia.
+          # L'API non garantisce l'ordinamento per published_at: diverse release
+          # importate condividono la stessa created_at. Ordiniamo esplicitamente:
+          # il primo elemento di ogni filtro e' l'ultima release di quella famiglia.
           # Android = tag "vX.Y.Z", Desktop = "desktop-vX.Y.Z", Wear = "wear-vX.Y.Z".
           ANDROID_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | (startswith("desktop-") or startswith("wear-")) | not)][0] // empty')
           DESKTOP_JSON=$(echo "$RELEASES_JSON" | jq -c '[.[] | select(.tag_name | startswith("desktop-"))][0] // empty')
@@ -99,3 +101,11 @@ jobs:
             --data-urlencode "text=${TEXT}")
 
           echo "Risposta Telegram: $RESPONSE"
+          if echo "$RESPONSE" | jq -e '.ok == true' >/dev/null; then
+            echo "Messaggio Telegram aggiornato"
+          elif echo "$RESPONSE" | grep -q "message is not modified"; then
+            echo "Messaggio Telegram già aggiornato"
+          else
+            echo "Errore Telegram durante l'aggiornamento del messaggio" >&2
+            exit 1
+          fi
